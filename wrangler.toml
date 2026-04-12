@@ -1,0 +1,20 @@
+name = "emoemo-proxy"
+main = "src/index.ts"
+compatibility_date = "2025-01-15"
+
+# Cloudflare Workers AI を有効化
+[ai]
+binding = "AI"
+
+# IP ごとの簡易 rate limit (10 req / 60s)
+# period は 10 or 60 のみ有効。namespace_id はアカウント内でユニークな任意文字列。
+[[unsafe.bindings]]
+name = "RATE_LIMITER"
+type = "ratelimit"
+namespace_id = "1001"
+simple = { limit = 10, period = 60 }
+
+# 本番でアクセスを許可するオリジン (カンマ区切り)
+# wrangler deploy 後、必要に応じて書き換える
+[vars]
+ALLOWED_ORIGINS = "https://nibuno.github.io,http://localhost:5173"
