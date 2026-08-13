@@ -10,7 +10,7 @@
 ブラウザ (github.io)
   ↓ POST /suggest { text }
 Workers (ここ)
-  ↓ env.AI.run("@cf/meta/llama-3.1-8b-instruct", ...)
+  ↓ env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", ...)
 Workers AI
   ↓ { colorIndex, fontIndex, reason }
 ブラウザ
@@ -68,10 +68,12 @@ Request:
 
 Response:
 ```json
-{ "colorIndex": 1, "fontIndex": 2, "reason": "祝いの朱色と格調ある明朝体" }
+{ "colorIndex": 1, "fontIndex": 2, "reason": "祝いの朱色と格調ある明朝体", "fallback": false }
 ```
 
 - `colorIndex`: 0..9（emoemo 側の `COLOR_OPTIONS` に対応）
 - `fontIndex`: 0..5（emoemo 側の `FONTS` に対応）
-- 値は Workers 側で必ずクランプされる
-- AI が JSON を壊して返した場合はランダムフォールバック
+- `reason`: 選んだ色とフォントの理由（40字以内）
+- `fallback`: AI判定なら `false`、フォールバックなら `true`
+- Workers AI の JSON Schema 出力を使い、レスポンスを Workers 側でも検証する
+- AI の呼び出しや出力検証に失敗した場合はランダムに選び、理由として「AI判定に失敗！代わりにemoemoがいい感じにしてみました」を返す

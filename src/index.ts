@@ -12,6 +12,7 @@ interface SuggestResult {
   colorIndex: number;
   fontIndex: number;
   reason: string;
+  fallback: boolean;
 }
 
 const SYSTEM_PROMPT = `あなたは日本語のテキストから絵文字スタンプにふさわしい配色とフォントを選ぶアシスタントです。
@@ -30,6 +31,18 @@ const MAX_TEXT_LENGTH = 200;
 
 const COLOR_COUNT = 10;
 const FONT_COUNT = 6;
+const FALLBACK_REASON = "AI判定に失敗！代わりにemoemoがいい感じにしてみました";
+
+const SUGGEST_RESULT_SCHEMA = {
+  type: "object",
+  properties: {
+    colorIndex: { type: "integer", minimum: 0, maximum: COLOR_COUNT - 1 },
+    fontIndex: { type: "integer", minimum: 0, maximum: FONT_COUNT - 1 },
+    reason: { type: "string", minLength: 1, maxLength: 40 },
+  },
+  required: ["colorIndex", "fontIndex", "reason"],
+  additionalProperties: false,
+} as const;
 
 function isIntInRange(value: unknown, min: number, max: number): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
@@ -39,7 +52,8 @@ function randomFallback(): SuggestResult {
   return {
     colorIndex: Math.floor(Math.random() * COLOR_COUNT),
     fontIndex: Math.floor(Math.random() * FONT_COUNT),
-    reason: "自動選択",
+    reason: FALLBACK_REASON,
+    fallback: true,
   };
 }
 
@@ -54,24 +68,28 @@ function extractJson(raw: string): unknown {
   }
 }
 
-function normalizeResult(parsed: unknown, rawForLog: string): SuggestResult {
+function normalizeResult(parsed: unknown, rawForLog: unknown): SuggestResult | null {
   if (!parsed || typeof parsed !== "object") {
-    console.warn("LLM output was not an object, falling back. raw:", rawForLog);
-    return randomFallback();
+    console.warn("LLM output was not an object. raw:", rawForLog);
+    return null;
   }
   const obj = parsed as Record<string, unknown>;
   if (
     !isIntInRange(obj.colorIndex, 0, COLOR_COUNT - 1) ||
     !isIntInRange(obj.fontIndex, 0, FONT_COUNT - 1)
   ) {
-    console.warn("LLM output out of range, falling back. parsed:", obj);
-    return randomFallback();
+    console.warn("LLM output out of range. parsed:", obj);
+    return null;
   }
-  const reason = typeof obj.reason === "string" ? obj.reason.slice(0, 80) : "自動選択";
+  if (typeof obj.reason !== "string" || !obj.reason.trim()) {
+    console.warn("LLM output did not include a reason. parsed:", obj);
+    return null;
+  }
   return {
     colorIndex: obj.colorIndex,
     fontIndex: obj.fontIndex,
-    reason,
+    reason: obj.reason.trim().slice(0, 40),
+    fallback: false,
   };
 }
 
@@ -94,21 +112,21 @@ function jsonResponse(body: unknown, status: number, cors: HeadersInit): Respons
 
 async function runModel(env: Env, text: string): Promise<SuggestResult> {
   try {
-    const result = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
+    const result = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", {
       messages: [
         { role: "system", content: SYSTEM_PROMPT },
         { role: "user", content: text },
       ],
+      response_format: {
+        type: "json_schema",
+        json_schema: SUGGEST_RESULT_SCHEMA,
+      },
     });
     const raw: unknown = (result as { response?: unknown }).response;
-    if (typeof raw !== "string") {
-      console.warn("LLM response was not a string", result);
-      return randomFallback();
-    }
-    const parsed = extractJson(raw);
-    return normalizeResult(parsed, raw);
+    const parsed = typeof raw === "string" ? extractJson(raw) : raw;
+    return normalizeResult(parsed, raw) ?? randomFallback();
   } catch (err) {
-    console.error("AI.run failed", err);
+    console.error("AI.run failed; using fallback", err);
     return randomFallback();
   }
 }
