@@ -4,6 +4,7 @@ interface RateLimiter {
 
 interface Env {
   AI: Ai;
+  EVENTS: AnalyticsEngineDataset;
   ALLOWED_ORIGINS: string;
   RATE_LIMITER: RateLimiter;
 }
@@ -46,6 +47,64 @@ const SUGGEST_RESULT_SCHEMA = {
 
 function isIntInRange(value: unknown, min: number, max: number): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+}
+
+async function readEvent(req: Request): Promise<unknown> {
+  const reader = req.body?.getReader();
+  if (!reader) return null;
+  const buffer = new Uint8Array(512);
+  let length = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (length + value.byteLength > buffer.length) {
+      await reader.cancel();
+      return null;
+    }
+    buffer.set(value, length);
+    length += value.byteLength;
+  }
+  return JSON.parse(new TextDecoder().decode(buffer.subarray(0, length)));
+}
+
+// /event accepts only the fields defined for that operation. No request strings
+// other than the enumerated operation and background can reach Analytics Engine.
+function eventDataPoint(body: unknown): AnalyticsEngineDataPoint | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const event = body as Record<string, unknown>;
+  const { name, background, color_index, font_index, frame_count, frame_delay } = event;
+  const fields = Object.keys(event).length;
+  const validBackground = background === "white" || background === "dark" || background === "transparent";
+  const validColor = isIntInRange(color_index, 0, COLOR_COUNT - 1);
+  const validFont = isIntInRange(font_index, 0, FONT_COUNT - 1);
+
+  // Checking the required values and total field count also rejects extra keys.
+  // Zeroes in unused double slots keep the remaining columns at fixed positions.
+  switch (name) {
+    case "page_open":
+      if (fields === 1) return { indexes: [name], blobs: [name] };
+      break;
+    case "download_png":
+      if (fields === 4 && validBackground && validColor && validFont) {
+        return { indexes: [name], blobs: [name, background], doubles: [color_index, font_index] };
+      }
+      break;
+    case "download_gif":
+      if (fields === 4 && validBackground && isIntInRange(frame_count, 2, 6) &&
+          (frame_delay === 450 || frame_delay === 1000 || frame_delay === 1500)) {
+        return { indexes: [name], blobs: [name, background], doubles: [0, 0, frame_count, frame_delay] };
+      }
+      break;
+    case "auto_style_used":
+      if (fields === 3 && validColor && validFont) {
+        return { indexes: [name], blobs: [name], doubles: [color_index, font_index] };
+      }
+      break;
+    case "font_changed":
+      if (fields === 2 && validFont) return { indexes: [name], blobs: [name], doubles: [0, font_index] };
+      break;
+  }
+  return null;
 }
 
 function randomFallback(): SuggestResult {
@@ -143,7 +202,8 @@ export default {
       return new Response(null, { status: 204, headers: cors });
     }
 
-    if (url.pathname !== "/suggest") {
+    const isEvent = url.pathname === "/event";
+    if (!isEvent && url.pathname !== "/suggest") {
       return jsonResponse({ error: "Not Found" }, 404, cors);
     }
 
@@ -164,19 +224,28 @@ export default {
 
     // rate limiter が glitch した場合は fail-open（origin check が一次防御として残る）。
     try {
-      const { success } = await env.RATE_LIMITER.limit({ key: clientIp });
+      // Keep event traffic out of the AI suggestion quota.
+      const key = isEvent ? `event:${clientIp}` : clientIp;
+      const { success } = await env.RATE_LIMITER.limit({ key });
       if (!success) {
         return jsonResponse({ error: "Too many requests" }, 429, cors);
       }
-    } catch (err) {
-      console.error("rate limiter failed", err);
+    } catch {
+      console.error("rate limiter failed");
     }
 
     let body: unknown;
     try {
-      body = await req.json();
+      body = isEvent ? await readEvent(req) : await req.json();
     } catch {
       return jsonResponse({ error: "Invalid JSON" }, 400, cors);
+    }
+
+    if (isEvent) {
+      const point = eventDataPoint(body);
+      if (!point) return jsonResponse({ error: "Invalid event" }, 400, cors);
+      env.EVENTS.writeDataPoint(point);
+      return new Response(null, { status: 204, headers: cors });
     }
 
     const text = body && typeof body === "object" ? (body as Record<string, unknown>).text : undefined;
