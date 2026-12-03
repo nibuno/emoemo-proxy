@@ -130,9 +130,9 @@ function extractJson(raw: string): unknown {
   }
 }
 
-function normalizeResult(parsed: unknown, rawForLog: unknown): SuggestResult | null {
+function normalizeResult(parsed: unknown): SuggestResult | null {
   if (!parsed || typeof parsed !== "object") {
-    console.warn("LLM output was not an object. raw:", rawForLog);
+    console.warn("LLM output was not an object");
     return null;
   }
   const obj = parsed as Record<string, unknown>;
@@ -140,11 +140,11 @@ function normalizeResult(parsed: unknown, rawForLog: unknown): SuggestResult | n
     !isIntInRange(obj.colorIndex, 0, COLOR_COUNT - 1) ||
     !isIntInRange(obj.fontIndex, 0, FONT_COUNT - 1)
   ) {
-    console.warn("LLM output out of range. parsed:", obj);
+    console.warn("LLM output out of range");
     return null;
   }
   if (typeof obj.reason !== "string" || !obj.reason.trim()) {
-    console.warn("LLM output did not include a reason. parsed:", obj);
+    console.warn("LLM output did not include a reason");
     return null;
   }
   return {
@@ -186,9 +186,9 @@ async function runModel(env: Env, text: string): Promise<SuggestResult> {
     });
     const raw: unknown = (result as { response?: unknown }).response;
     const parsed = typeof raw === "string" ? extractJson(raw) : raw;
-    return normalizeResult(parsed, raw) ?? randomFallback();
-  } catch (err) {
-    console.error("AI.run failed; using fallback", err);
+    return normalizeResult(parsed) ?? randomFallback();
+  } catch {
+    console.error("AI.run failed; using fallback");
     return randomFallback();
   }
 }
