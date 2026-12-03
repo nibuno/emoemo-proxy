@@ -1,8 +1,8 @@
 # emoemo-proxy
 
-[emoemo](https://github.com/nibuno/emoemo) の「おまかせ」ボタン用 Cloudflare Workers プロキシ。
+[emoemo](https://github.com/nibuno/emoemo) の「おまかせ」と操作計測を受け付ける Cloudflare Worker。
 
-テキストを受け取り、Cloudflare Workers AI（Llama 3.1 8B）で文字色とフォントを選んで返すだけの薄い中継サーバー。
+「おまかせ」は Workers AI で文字色とフォントを選び、操作計測は Workers Analytics Engine にイベントを書き込む。
 
 ## 構成
 
@@ -41,6 +41,8 @@ VITE_AUTO_STYLE_ENDPOINT=https://emoemo-proxy.xxx.workers.dev
 npm run dev  # wrangler dev が立ち上がる
 ```
 
+操作計測のテストは Node.js 24 で `npm test` を実行する。
+
 ## CORS の許可オリジン
 
 `wrangler.toml` の `[vars]` セクションで `ALLOWED_ORIGINS` をカンマ区切りで編集し、再デプロイする。
@@ -52,10 +54,7 @@ ALLOWED_ORIGINS = "https://nibuno.github.io,http://localhost:5173"
 
 ## Rate Limit
 
-MVP では実装していない。気になる規模になったら:
-
-- Cloudflare ダッシュボード → Security → WAF → Rate Limiting Rules で IP ごとのしきい値を設定
-- もしくは Workers Rate Limiting API を `src/index.ts` に組み込む
+各ルートは送信元 IP ごとに毎分10回まで。操作計測と「おまかせ」の回数は別々に数える。
 
 ## エンドポイント
 
@@ -77,3 +76,15 @@ Response:
 - `fallback`: AI判定なら `false`、フォールバックなら `true`
 - Workers AI の JSON Schema 出力を使い、レスポンスを Workers 側でも検証する
 - AI の呼び出しや出力検証に失敗した場合はランダムに選び、理由として「AI判定に失敗！代わりにemoemoがいい感じにしてみました」を返す
+
+### `POST /event`
+
+許可したオリジンから JSON を受け取り、`EVENTS` バインディングで `emoemo_events` に1件書き込む。ブラウザは `sendBeacon` で JSON 文字列を送る。成功時は 204、未定義のイベント・項目・値は 400 を返す。
+
+```json
+{ "name": "download_png", "background": "transparent", "color_index": 1, "font_index": 2 }
+```
+
+本文を拒否したときは、固定名 `invalid_event` と理由（`json`、`size`、`schema`）だけを記録する。オリジンやレート制限で拒否したリクエストは集計対象外。
+
+初回デプロイ前に Cloudflare のアカウントで Workers Analytics Engine を有効にする。
