@@ -18,7 +18,7 @@ function fixture(success = true) {
     method: "POST", body, headers: { Origin: origin, "CF-Connecting-IP": ip, ...headers },
   }), env);
   const send = (data, path, headers) => sendRaw(JSON.stringify(data), path, headers);
-  return { points, keys, send, sendRaw };
+  return { env, points, keys, send, sendRaw };
 }
 
 test("each event writes only its fixed Analytics Engine columns", async () => {
@@ -49,6 +49,7 @@ test("unknown names, fields, text, and unsupported values never reach the datase
     { name: "download_gif", background: "white", frame_count: 1, frame_delay: 450 },
     { name: "download_gif", background: "dark", frame_count: 2, frame_delay: 451 },
     { name: "invalid_event", reason: "custom reason" },
+    { name: "ai_fallback", reason: "ai_error" },
   ]) {
     assert.equal((await send(body)).status, 400);
     assert.deepEqual(points.splice(0), [{ indexes: ["invalid_event"], blobs: ["invalid_event", "schema"] }]);
@@ -82,4 +83,37 @@ test("origin and rate limits apply to events, independently of suggestions", asy
   const limited = fixture(false);
   assert.equal((await limited.send(event)).status, 429);
   assert.deepEqual(limited.points, []);
+});
+
+test("suggest records exactly one fixed reason for each fallback", async () => {
+  const { env, points, send } = fixture();
+  const text = "入力に由来する文字列";
+  const cases = [
+    ["not_object", () => ({ response: text })],
+    ["not_object", () => ({ response: [] })],
+    ["out_of_range", () => ({ response: { colorIndex: text, fontIndex: { text }, reason: text } })],
+    ["out_of_range", () => ({ response: { colorIndex: 0, fontIndex: 6, reason: text } })],
+    ["no_reason", () => ({ response: { colorIndex: 1, fontIndex: 0, reason: " " } })],
+    ["ai_error", () => { throw new Error(text); }],
+  ];
+  for (const [reason, run] of cases) {
+    env.AI.run = run;
+    const response = await send({ text }, "/suggest", { "Sec-GPC": "1", DNT: "1" });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).fallback, true);
+    assert.deepEqual(points.splice(0), [{ indexes: ["ai_fallback"], blobs: ["ai_fallback", reason] }]);
+  }
+});
+
+test("a valid suggestion skips metrics and a metrics failure still returns a fallback", async () => {
+  const { env, points, send } = fixture();
+  const response = await send({ text: "test" }, "/suggest");
+  assert.deepEqual(await response.json(), { colorIndex: 1, fontIndex: 0, reason: "test", fallback: false });
+  assert.deepEqual(points, []);
+
+  env.AI.run = async () => ({ response: null });
+  env.EVENTS.writeDataPoint = () => { throw new Error("unavailable"); };
+  const fallback = await send({ text: "test" }, "/suggest");
+  assert.equal(fallback.status, 200);
+  assert.equal((await fallback.json()).fallback, true);
 });
