@@ -14,10 +14,11 @@ function fixture(success = true) {
     RATE_LIMITER: { limit: async ({ key }) => { keys.push(key); return { success }; } },
     AI: { run: async () => ({ response: { colorIndex: 1, fontIndex: 0, reason: "test" } }) },
   };
-  const send = (data, path = "/event", headers = {}) => worker.fetch(new Request("https://example.test" + path, {
-    method: "POST", body: JSON.stringify(data), headers: { Origin: origin, "CF-Connecting-IP": ip, ...headers },
+  const sendRaw = (body, path = "/event", headers = {}) => worker.fetch(new Request("https://example.test" + path, {
+    method: "POST", body, headers: { Origin: origin, "CF-Connecting-IP": ip, ...headers },
   }), env);
-  return { points, keys, send };
+  const send = (data, path, headers) => sendRaw(JSON.stringify(data), path, headers);
+  return { points, keys, send, sendRaw };
 }
 
 test("each event writes only its fixed Analytics Engine columns", async () => {
@@ -47,10 +48,23 @@ test("unknown names, fields, text, and unsupported values never reach the datase
     { name: "auto_style_used", font_index: 0 },
     { name: "download_gif", background: "white", frame_count: 1, frame_delay: 450 },
     { name: "download_gif", background: "dark", frame_count: 2, frame_delay: 451 },
-    { name: "page_open", text: "x".repeat(600) },
+    { name: "invalid_event", reason: "custom reason" },
   ]) {
     assert.equal((await send(body)).status, 400);
+    assert.deepEqual(points.splice(0), [{ indexes: ["invalid_event"], blobs: ["invalid_event", "schema"] }]);
   }
+});
+
+test("malformed and oversized bodies record only the fixed reason", async () => {
+  const { points, sendRaw } = fixture();
+  const valid = JSON.stringify({ name: "page_open" }).padEnd(512);
+  assert.equal((await sendRaw(valid)).status, 204);
+  assert.deepEqual(points.pop(), { indexes: ["page_open"], blobs: ["page_open"] });
+  for (const [body, reason] of [[valid + " ", "size"], ["{private", "json"], ["", "json"]]) {
+    assert.equal((await sendRaw(body)).status, 400);
+    assert.deepEqual(points.splice(0), [{ indexes: ["invalid_event"], blobs: ["invalid_event", reason] }]);
+  }
+  assert.equal((await sendRaw("{", "/suggest")).status, 400);
   assert.deepEqual(points, []);
 });
 

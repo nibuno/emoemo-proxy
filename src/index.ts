@@ -49,9 +49,11 @@ function isIntInRange(value: unknown, min: number, max: number): value is number
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
 }
 
-async function readEvent(req: Request): Promise<unknown> {
+type InvalidEventReason = "json" | "size" | "schema";
+
+async function readEvent(req: Request): Promise<AnalyticsEngineDataPoint | InvalidEventReason> {
   const reader = req.body?.getReader();
-  if (!reader) return null;
+  if (!reader) return "json";
   const buffer = new Uint8Array(512);
   let length = 0;
   while (true) {
@@ -59,12 +61,13 @@ async function readEvent(req: Request): Promise<unknown> {
     if (done) break;
     if (length + value.byteLength > buffer.length) {
       await reader.cancel();
-      return null;
+      return "size";
     }
     buffer.set(value, length);
     length += value.byteLength;
   }
-  return JSON.parse(new TextDecoder().decode(buffer.subarray(0, length)));
+  const json = new TextDecoder().decode(buffer.subarray(0, length));
+  return eventDataPoint(JSON.parse(json)) ?? "schema";
 }
 
 // /event accepts only the fields defined for that operation. No request strings
@@ -234,18 +237,21 @@ export default {
       console.error("rate limiter failed");
     }
 
-    let body: unknown;
-    try {
-      body = isEvent ? await readEvent(req) : await req.json();
-    } catch {
-      return jsonResponse({ error: "Invalid JSON" }, 400, cors);
-    }
-
     if (isEvent) {
-      const point = eventDataPoint(body);
-      if (!point) return jsonResponse({ error: "Invalid event" }, 400, cors);
+      const point = await readEvent(req).catch(() => "json" as const);
+      if (typeof point === "string") {
+        env.EVENTS.writeDataPoint({ indexes: ["invalid_event"], blobs: ["invalid_event", point] });
+        return jsonResponse({ error: point === "json" ? "Invalid JSON" : "Invalid event" }, 400, cors);
+      }
       env.EVENTS.writeDataPoint(point);
       return new Response(null, { status: 204, headers: cors });
+    }
+
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return jsonResponse({ error: "Invalid JSON" }, 400, cors);
     }
 
     const text = body && typeof body === "object" ? (body as Record<string, unknown>).text : undefined;

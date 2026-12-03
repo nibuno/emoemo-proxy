@@ -85,4 +85,6 @@ Response:
 { "name": "download_png", "background": "transparent", "color_index": 1, "font_index": 2 }
 ```
 
+本文を拒否したときは、固定名 `invalid_event` と理由（`json`、`size`、`schema`）だけを記録する。オリジンやレート制限で拒否したリクエストは集計対象外。
+
 初回デプロイ前に Cloudflare のアカウントで Workers Analytics Engine を有効にする。
