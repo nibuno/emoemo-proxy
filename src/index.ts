@@ -130,22 +130,22 @@ function extractJson(raw: string): unknown {
   }
 }
 
-function normalizeResult(parsed: unknown): SuggestResult | null {
-  if (!parsed || typeof parsed !== "object") {
-    console.warn("LLM output was not an object");
-    return null;
+type InvalidModelOutput = "not_object" | "out_of_range" | "no_reason";
+type FallbackReason = InvalidModelOutput | "ai_error";
+
+function normalizeResult(parsed: unknown): SuggestResult | InvalidModelOutput {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return "not_object";
   }
   const obj = parsed as Record<string, unknown>;
   if (
     !isIntInRange(obj.colorIndex, 0, COLOR_COUNT - 1) ||
     !isIntInRange(obj.fontIndex, 0, FONT_COUNT - 1)
   ) {
-    console.warn("LLM output out of range");
-    return null;
+    return "out_of_range";
   }
   if (typeof obj.reason !== "string" || !obj.reason.trim()) {
-    console.warn("LLM output did not include a reason");
-    return null;
+    return "no_reason";
   }
   return {
     colorIndex: obj.colorIndex,
@@ -173,6 +173,7 @@ function jsonResponse(body: unknown, status: number, cors: HeadersInit): Respons
 }
 
 async function runModel(env: Env, text: string): Promise<SuggestResult> {
+  let reason: FallbackReason;
   try {
     const result = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", {
       messages: [
@@ -184,13 +185,22 @@ async function runModel(env: Env, text: string): Promise<SuggestResult> {
         json_schema: SUGGEST_RESULT_SCHEMA,
       },
     });
-    const raw: unknown = (result as { response?: unknown }).response;
+    const raw: unknown = (result as { response?: unknown } | null)?.response;
     const parsed = typeof raw === "string" ? extractJson(raw) : raw;
-    return normalizeResult(parsed) ?? randomFallback();
+    const suggestion = normalizeResult(parsed);
+    if (typeof suggestion !== "string") return suggestion;
+    reason = suggestion;
   } catch {
-    console.error("AI.run failed; using fallback");
-    return randomFallback();
+    reason = "ai_error";
   }
+
+  try {
+    env.EVENTS.writeDataPoint({ indexes: ["ai_fallback"], blobs: ["ai_fallback", reason] });
+  } catch {
+    // Keep serving a suggestion even if the metrics binding fails.
+    console.warn("Could not record ai_fallback");
+  }
+  return randomFallback();
 }
 
 export default {
