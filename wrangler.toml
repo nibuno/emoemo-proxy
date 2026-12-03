@@ -2,6 +2,9 @@ name = "emoemo-proxy"
 main = "src/index.ts"
 compatibility_date = "2025-01-15"
 
+[observability]
+enabled = false
+
 # Cloudflare Workers AI を有効化
 [ai]
 binding = "AI"
