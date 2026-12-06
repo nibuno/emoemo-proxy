@@ -114,12 +114,18 @@ function eventDataPoint(body: unknown): AnalyticsEngineDataPoint | null {
   // Checking the required values and total field count also rejects extra keys.
   // Zeroes in unused double slots keep the remaining columns at fixed positions.
   switch (name) {
+    case "motion_open":
     case "page_open":
       if (fields === 1) return { indexes: [name], blobs: [name] };
       break;
     case "download_png":
       if (fields === 4 && validBackground && validColor && validFont) {
         return { indexes: [name], blobs: [name, background], doubles: [color_index, font_index] };
+      }
+      break;
+    case "download_motion_gif":
+      if (fields === 3 && validBackground && isMotion(event.motion)) {
+        return { indexes: [name], blobs: [name, background, event.motion] };
       }
       break;
     case "download_gif":
@@ -129,8 +135,12 @@ function eventDataPoint(body: unknown): AnalyticsEngineDataPoint | null {
       }
       break;
     case "auto_style_used":
-      if (fields === 3 && validColor && validFont) {
-        return { indexes: [name], blobs: [name], doubles: [color_index, font_index] };
+      if (validColor && validFont) {
+        const doubles = [color_index, font_index];
+        if (fields === 3) return { indexes: [name], blobs: [name], doubles };
+        if (fields === 4 && event.motion_applied === true) {
+          return { indexes: [name], blobs: [name, "motion"], doubles };
+        }
       }
       break;
     case "font_changed":

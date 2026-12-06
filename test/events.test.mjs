@@ -25,6 +25,9 @@ test("each event writes only its fixed Analytics Engine columns", async () => {
   const { points, send } = fixture();
   const cases = [
     ["page_open", {}, [], undefined],
+    ["motion_open", {}, [], undefined],
+    ["download_motion_gif", { background: "white", motion: "bow" }, ["white", "bow"], undefined],
+    ["auto_style_used", { color_index: 0, font_index: 5, motion_applied: true }, ["motion"], [0, 5]],
     ["download_png", { background: "dark", color_index: 9, font_index: 0 }, ["dark"], [9, 0]],
     ["download_gif", { background: "transparent", frame_count: 6, frame_delay: 450 }, ["transparent"], [0, 0, 6, 450]],
     ["auto_style_used", { color_index: 0, font_index: 5 }, [], [0, 5]],
@@ -41,6 +44,10 @@ test("each event writes only its fixed Analytics Engine columns", async () => {
 test("unknown names, fields, text, and unsupported values never reach the dataset", async () => {
   const { points, send } = fixture();
   for (const body of [
+    { name: "motion_open", text: "private" },
+    { name: "download_motion_gif", background: "white", motion: "constructor" },
+    { name: "download_motion_gif", background: "white", motion: "bow", text: "private" },
+    { name: "auto_style_used", color_index: 0, font_index: 0, motion_applied: "private" },
     null, [], { name: "unlisted" }, { name: "page_open", text: "sample text" },
     { name: "download_png", background: "sample text", color_index: 1, font_index: 2 },
     { name: "download_png", background: "white", color_index: 10, font_index: 0 },
