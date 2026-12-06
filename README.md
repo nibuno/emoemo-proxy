@@ -70,6 +70,8 @@ Response:
 { "colorIndex": 1, "fontIndex": 2, "reason": "祝いの朱色と格調ある明朝体", "fallback": false }
 ```
 
+「動く文字」からは `{ "text": "ありがとう", "includeMotion": true }` を送る。成功時は色・フォントに加えて `motion`（例: `"bow"`）を返す。AIの提案を取得できなかったときは `motion` を省略し、画面で選択中の動きを保つ。
+
 - `colorIndex`: 0..9（emoemo 側の `COLOR_OPTIONS` に対応）
 - `fontIndex`: 0..5（emoemo 側の `FONTS` に対応）
 - `reason`: 選んだ色とフォントの理由（40字以内）
