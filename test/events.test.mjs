@@ -117,3 +117,32 @@ test("a valid suggestion skips metrics and a metrics failure still returns a fal
   assert.equal(fallback.status, 200);
   assert.equal((await fallback.json()).fallback, true);
 });
+
+test("motion suggestions use the input text and the eight supported effects in one AI call", async () => {
+  const { env, send } = fixture();
+  let calls = 0;
+  env.AI.run = async (_, input) => {
+    calls++;
+    assert.equal(input.messages[1].content, "ありがとうございます");
+    const schema = input.response_format.json_schema;
+    assert.ok(schema.required.includes("motion"));
+    assert.deepEqual(schema.properties.motion.enum, ["bounce", "shake", "bow", "peek", "impact", "spin", "glide", "sleep"]);
+    return { response: { colorIndex: 4, fontIndex: 1, motion: "bow", reason: "感謝のおじぎ" } };
+  };
+  const response = await send({ text: "ありがとうございます", includeMotion: true }, "/suggest");
+  assert.equal(calls, 1);
+  assert.deepEqual(await response.json(), { colorIndex: 4, fontIndex: 1, motion: "bow", reason: "感謝のおじぎ", fallback: false });
+});
+
+test("ordinary suggestions omit motion, and invalid motion output uses the existing fallback", async () => {
+  const { env, send } = fixture();
+  env.AI.run = async (_, input) => {
+    const schema = input.response_format.json_schema;
+    return { response: { colorIndex: 0, fontIndex: 0, reason: "test", motion: schema.required.includes("motion") ? "unknown" : "bow" } };
+  };
+  const plain = await send({ text: "感謝" }, "/suggest");
+  assert.deepEqual(await plain.json(), { colorIndex: 0, fontIndex: 0, reason: "test", fallback: false });
+  const fallback = await (await send({ text: "感謝", includeMotion: true }, "/suggest")).json();
+  assert.equal(fallback.fallback, true);
+  assert.equal("motion" in fallback, false);
+});

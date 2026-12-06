@@ -13,6 +13,7 @@ interface SuggestResult {
   colorIndex: number;
   fontIndex: number;
   reason: string;
+  motion?: keyof typeof MOTIONS;
   fallback: boolean;
 }
 
@@ -25,8 +26,24 @@ const SYSTEM_PROMPT = `あなたは日本語のテキストから絵文字スタ
 フォント（fontIndex）:
 0=ゴシック(標準), 1=丸ゴシック(柔らかい), 2=明朝体(格調高い), 3=モダン角ゴシック, 4=ポップ(賑やか), 5=手書き(ゆるい)
 
-出力は必ず次の JSON 形式のみ。前後に説明文や \`\`\`json\`\`\` を付けないこと:
+`;
+const STYLE_OUTPUT = `出力は必ず次の JSON 形式のみ。前後に説明文や \`\`\`json\`\`\` を付けないこと:
 {"colorIndex": 0-9 の整数, "fontIndex": 0-5 の整数, "reason": "40字以内の日本語"}`;
+
+// emoemo の src/utils/textMotions.ts にあるプリセットのキーと対応する。
+const MOTIONS = {
+  bounce: "ぴょんぴょん（喜び、弾む期待）",
+  shake: "ふるふる（否定、戸惑い、震え）",
+  bow: "ぺこり（感謝、お願い、お詫び）",
+  peek: "ちらっ（好奇心、そっと様子を見る）",
+  impact: "どん！（強調、宣言、達成）",
+  spin: "くるん（遊び心、華やかな称賛）",
+  glide: "すーっ（退場、移動、お先に）",
+  sleep: "すやすや（眠気、休息）",
+} as const;
+const MOTION_OUTPUT = `動く文字のスタンプです。言葉の意味やニュアンスに最も合う動きを1つ選び、motion にそのキーを返してください。
+${Object.entries(MOTIONS).map(([key, meaning]) => `${key}=${meaning}`).join("、")}
+出力は指定された JSON のみ。reason は40字以内の日本語で、動きが言葉に合う理由も含めてください。`;
 
 const MAX_TEXT_LENGTH = 200;
 
@@ -44,6 +61,19 @@ const SUGGEST_RESULT_SCHEMA = {
   required: ["colorIndex", "fontIndex", "reason"],
   additionalProperties: false,
 } as const;
+
+const MOTION_RESULT_SCHEMA = {
+  ...SUGGEST_RESULT_SCHEMA,
+  properties: {
+    ...SUGGEST_RESULT_SCHEMA.properties,
+    motion: { type: "string", enum: Object.keys(MOTIONS) },
+  },
+  required: [...SUGGEST_RESULT_SCHEMA.required, "motion"],
+} as const;
+
+function isMotion(value: unknown): value is keyof typeof MOTIONS {
+  return typeof value === "string" && Object.hasOwn(MOTIONS, value);
+}
 
 function isIntInRange(value: unknown, min: number, max: number): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
@@ -130,10 +160,10 @@ function extractJson(raw: string): unknown {
   }
 }
 
-type InvalidModelOutput = "not_object" | "out_of_range" | "no_reason";
+type InvalidModelOutput = "not_object" | "out_of_range" | "no_reason" | "invalid_motion";
 type FallbackReason = InvalidModelOutput | "ai_error";
 
-function normalizeResult(parsed: unknown): SuggestResult | InvalidModelOutput {
+function normalizeResult(parsed: unknown, includeMotion: boolean): SuggestResult | InvalidModelOutput {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return "not_object";
   }
@@ -147,12 +177,17 @@ function normalizeResult(parsed: unknown): SuggestResult | InvalidModelOutput {
   if (typeof obj.reason !== "string" || !obj.reason.trim()) {
     return "no_reason";
   }
-  return {
+  const result: SuggestResult = {
     colorIndex: obj.colorIndex,
     fontIndex: obj.fontIndex,
     reason: obj.reason.trim().slice(0, 40),
     fallback: false,
   };
+  if (includeMotion) {
+    if (!isMotion(obj.motion)) return "invalid_motion";
+    result.motion = obj.motion;
+  }
+  return result;
 }
 
 function buildCorsHeaders(origin: string | null, allowed: string[]): HeadersInit {
@@ -172,22 +207,22 @@ function jsonResponse(body: unknown, status: number, cors: HeadersInit): Respons
   });
 }
 
-async function runModel(env: Env, text: string): Promise<SuggestResult> {
+async function runModel(env: Env, text: string, includeMotion: boolean): Promise<SuggestResult> {
   let reason: FallbackReason;
   try {
     const result = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", {
       messages: [
-        { role: "system", content: SYSTEM_PROMPT },
+        { role: "system", content: SYSTEM_PROMPT + (includeMotion ? MOTION_OUTPUT : STYLE_OUTPUT) },
         { role: "user", content: text },
       ],
       response_format: {
         type: "json_schema",
-        json_schema: SUGGEST_RESULT_SCHEMA,
+        json_schema: includeMotion ? MOTION_RESULT_SCHEMA : SUGGEST_RESULT_SCHEMA,
       },
     });
     const raw: unknown = (result as { response?: unknown } | null)?.response;
     const parsed = typeof raw === "string" ? extractJson(raw) : raw;
-    const suggestion = normalizeResult(parsed);
+    const suggestion = normalizeResult(parsed, includeMotion);
     if (typeof suggestion !== "string") return suggestion;
     reason = suggestion;
   } catch {
@@ -264,12 +299,13 @@ export default {
       return jsonResponse({ error: "Invalid JSON" }, 400, cors);
     }
 
-    const text = body && typeof body === "object" ? (body as Record<string, unknown>).text : undefined;
+    const input = body && typeof body === "object" ? body as Record<string, unknown> : {};
+    const text = input.text;
     if (typeof text !== "string" || text.length === 0 || text.length > MAX_TEXT_LENGTH) {
       return jsonResponse({ error: "text must be a string of 1..200 chars" }, 400, cors);
     }
 
-    const result = await runModel(env, text);
+    const result = await runModel(env, text, input.includeMotion === true);
     return jsonResponse(result, 200, cors);
   },
 };
