@@ -90,3 +90,5 @@ Response:
 本文を拒否したときは、固定名 `invalid_event` と理由（`json`、`size`、`schema`）だけを記録する。オリジンやレート制限で拒否したリクエストは集計対象外。
 
 初回デプロイ前に Cloudflare のアカウントで Workers Analytics Engine を有効にする。
+
+「動く文字」に入ったときは `motion_open`、保存時は `download_motion_gif` を記録する。保存時の `blob2` は背景、`blob3` は8種類の動きのキー。既存の `auto_style_used` は、動きも適用できた場合だけ `blob2` が `motion` になる。
