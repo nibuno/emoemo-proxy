@@ -16,16 +16,29 @@ Workers AI
 ブラウザ
 ```
 
+毎日 01:17 UTC（日本時間 10:17）に Cron が前日までの計測値を UTC の日付ごとに集計し、D1 の `emoemo-analytics`（バインディング `DB`）に保存する。
+
+- `daily_events` には Analytics Engine の `emoemo_events` から、サンプリングの重みを足した件数を保存する。[イベントの列定義](https://github.com/nibuno/emoemo/blob/main/docs/event-analytics.md)の `blob1` は `event` に対応する。
+- `daily_visits` には Web Analytics から取得した `nibuno.github.io/emoemo/` 以下の訪問数とページビューを保存する。
+- `rollup_status` には `events` と `visits` それぞれの集計済み最終日（`through_day`）と成功時刻（`succeeded_at`）を記録する。
+
 ## 前提
 
 - Cloudflare アカウント（無料プランで OK、クレカ登録不要）
-- Node.js 18+
+- Node.js（テストには Node.js 24 を使用）
 
 ## セットアップ & デプロイ
 
+初回は Workers Analytics Engine と対象サイトの Web Analytics を有効にし、対象アカウントの `Account Analytics Read` 権限だけを持つ API トークンを作成する。アカウント ID とトークンは `secret put` のプロンプトに入力する。
+
 ```sh
-npm install
+npm ci
 npx wrangler login          # ブラウザが開いて "Allow" を押す
+npx wrangler d1 create emoemo-analytics
+# 表示された ID を wrangler.toml の database_id に記入してから続ける
+npx wrangler d1 migrations apply emoemo-analytics --remote
+npx wrangler secret put CF_ACCOUNT_ID
+npx wrangler secret put CF_ANALYTICS_READ_TOKEN
 npx wrangler deploy         # 初回のみ Workers AI の規約同意を求められたら OK する
 ```
 
@@ -35,13 +48,25 @@ npx wrangler deploy         # 初回のみ Workers AI の規約同意を求め�
 VITE_AUTO_STYLE_ENDPOINT=https://emoemo-proxy.xxx.workers.dev
 ```
 
+## 日次集計の確認と復旧
+
+Cron の実行履歴と D1 の進捗を確認する。実行後に両方の `through_day` が UTC の前日になっていれば、集計行がない日も取り込みは完了している。API が行を返した日だけ入れ替えるため、空の応答で過去の集計は消えない。
+
+```sh
+npx wrangler d1 execute emoemo-analytics --remote --command "SELECT * FROM rollup_status"
+```
+
+片方が失敗しても、成功した側の集計は残る。進捗が止まったらトークンの権限や Cron の設定を確認する。復旧後は次回の Cron が自動で未集計分を取り込む。
+
+通常は直近7日を再集計し、停止が長いときは前回の集計済み最終日の翌日までさかのぼる。初回と復旧時は最大85日分で、訪問数とページビューは Web Analytics の保持期間に丸1日収まる日だけが対象となる。この範囲を過ぎた未集計分は復旧できない。
+
 ## ローカル開発
 
 ```sh
 npm run dev  # wrangler dev が立ち上がる
 ```
 
-操作計測のテストは Node.js 24 で `npm test` を実行する。
+`npm test` で操作計測と日次集計をテストする。日次集計のテストでは外部 API をモックし、Node.js の SQLite にマイグレーションを適用して保存結果を確認する。
 
 ## CORS の許可オリジン
 
@@ -88,7 +113,5 @@ Response:
 ```
 
 本文を拒否したときは、固定名 `invalid_event` と理由（`json`、`size`、`schema`）だけを記録する。オリジンやレート制限で拒否したリクエストは集計対象外。
-
-初回デプロイ前に Cloudflare のアカウントで Workers Analytics Engine を有効にする。
 
 「動く文字」に入ったときは `motion_open`、保存時は `download_motion_gif` を記録する。保存時の `blob2` は背景、`blob3` は8種類の動きのキー。既存の `auto_style_used` は、動きも適用できた場合だけ `blob2` が `motion` になる。
