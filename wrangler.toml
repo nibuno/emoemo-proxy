@@ -32,5 +32,4 @@ crons = ["17 1 * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "emoemo-analytics"
-# d1 create 後に発行された ID に書き換える。
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "29a59972-09ba-43a6-bd38-fc3b12be2f28"
