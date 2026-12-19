@@ -25,3 +25,11 @@ ALLOWED_ORIGINS = "https://nibuno.github.io,http://localhost:5173"
 [[analytics_engine_datasets]]
 binding = "EVENTS"
 dataset = "emoemo_events"
+
+[triggers]
+crons = ["17 1 * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "emoemo-analytics"
+database_id = "29a59972-09ba-43a6-bd38-fc3b12be2f28"

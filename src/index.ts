@@ -1,8 +1,10 @@
+import { rollup, type RollupEnv } from "./rollup.ts";
+
 interface RateLimiter {
   limit(opts: { key: string }): Promise<{ success: boolean }>;
 }
 
-interface Env {
+interface Env extends RollupEnv {
   AI: Ai;
   EVENTS: AnalyticsEngineDataset;
   ALLOWED_ORIGINS: string;
@@ -249,6 +251,10 @@ async function runModel(env: Env, text: string, includeMotion: boolean): Promise
 }
 
 export default {
+  async scheduled(controller: ScheduledController, env: Env): Promise<void> {
+    await rollup(env, controller.scheduledTime);
+  },
+
   async fetch(req: Request, env: Env): Promise<Response> {
     const origin = req.headers.get("Origin");
     const allowed = env.ALLOWED_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean);
