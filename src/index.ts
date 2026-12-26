@@ -51,6 +51,9 @@ const MAX_TEXT_LENGTH = 200;
 
 const COLOR_COUNT = 10;
 const FONT_COUNT = 6;
+// JSON Schema の maxLength に達すると、モデルの出力は文の途中で打ち切られる。
+// プロンプトで頼む40字は守られないことがあるので、上限には余裕を持たせる。
+const MAX_REASON_LENGTH = 100;
 const FALLBACK_REASON = "AI判定に失敗！代わりにemoemoがいい感じにしてみました";
 
 const SUGGEST_RESULT_SCHEMA = {
@@ -58,7 +61,7 @@ const SUGGEST_RESULT_SCHEMA = {
   properties: {
     colorIndex: { type: "integer", minimum: 0, maximum: COLOR_COUNT - 1 },
     fontIndex: { type: "integer", minimum: 0, maximum: FONT_COUNT - 1 },
-    reason: { type: "string", minLength: 1, maxLength: 40 },
+    reason: { type: "string", minLength: 1, maxLength: MAX_REASON_LENGTH },
   },
   required: ["colorIndex", "fontIndex", "reason"],
   additionalProperties: false,
@@ -175,6 +178,13 @@ function extractJson(raw: string): unknown {
 type InvalidModelOutput = "not_object" | "out_of_range" | "no_reason" | "invalid_motion";
 type FallbackReason = InvalidModelOutput | "ai_error";
 
+// 上限に達した理由文は途中で切れているとみなし、「…」で終える。
+function trimReason(reason: string): string {
+  const trimmed = reason.trim();
+  if (trimmed.length < MAX_REASON_LENGTH) return trimmed;
+  return `${trimmed.slice(0, MAX_REASON_LENGTH - 1)}…`;
+}
+
 function normalizeResult(parsed: unknown, includeMotion: boolean): SuggestResult | InvalidModelOutput {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return "not_object";
@@ -192,7 +202,7 @@ function normalizeResult(parsed: unknown, includeMotion: boolean): SuggestResult
   const result: SuggestResult = {
     colorIndex: obj.colorIndex,
     fontIndex: obj.fontIndex,
-    reason: obj.reason.trim().slice(0, 40),
+    reason: trimReason(obj.reason),
     fallback: false,
   };
   if (includeMotion) {

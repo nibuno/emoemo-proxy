@@ -99,7 +99,7 @@ Response:
 
 - `colorIndex`: 0..9（emoemo 側の `COLOR_OPTIONS` に対応）
 - `fontIndex`: 0..5（emoemo 側の `FONTS` に対応）
-- `reason`: 選んだ色とフォントの理由（40字以内）
+- `reason`: 選んだ色とフォントの理由。モデルには40字以内と指示し、100字に達した場合は末尾を「…」にする
 - `fallback`: AI判定なら `false`、フォールバックなら `true`
 - Workers AI の JSON Schema 出力を使い、レスポンスを Workers 側でも検証する
 - AI の呼び出しや出力検証に失敗した場合はランダムに選び、理由として「AI判定に失敗！代わりにemoemoがいい感じにしてみました」を返す

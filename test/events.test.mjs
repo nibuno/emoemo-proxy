@@ -153,3 +153,24 @@ test("ordinary suggestions omit motion, and invalid motion output uses the exist
   assert.equal(fallback.fallback, true);
   assert.equal("motion" in fallback, false);
 });
+
+test("suggest keeps a reason over 40 characters and marks one that hits the limit", async () => {
+  const { env, send } = fixture();
+  const sentence = "失敗のテキストには否定的な感情が強く出ているため、赤色と標準のゴシックフォントが適しています。";
+  let maxLength;
+  for (const [reason, expected] of [
+    [sentence, sentence],
+    ["あ".repeat(99), "あ".repeat(99)],
+    ["あ".repeat(100), "あ".repeat(99) + "…"],
+    ["あ".repeat(150), "あ".repeat(99) + "…"],
+  ]) {
+    env.AI.run = async (_model, options) => {
+      maxLength = options.response_format.json_schema.properties.reason.maxLength;
+      return { response: { colorIndex: 1, fontIndex: 0, reason } };
+    };
+    const response = await send({ text: "失敗" }, "/suggest");
+    assert.equal((await response.json()).reason, expected);
+    // モデル側の上限が短いと、ここに届く前に文が切れる。
+    assert.equal(maxLength, 100);
+  }
+});
