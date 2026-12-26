@@ -180,9 +180,10 @@ type FallbackReason = InvalidModelOutput | "ai_error";
 
 // 上限に達した理由文は途中で切れているとみなし、「…」で終える。
 function trimReason(reason: string): string {
-  const trimmed = reason.trim();
-  if (trimmed.length < MAX_REASON_LENGTH) return trimmed;
-  return `${trimmed.slice(0, MAX_REASON_LENGTH - 1)}…`;
+  // 絵文字を途中で分断しないよう、コードポイント単位で数える。
+  const chars = Array.from(reason);
+  if (chars.length < MAX_REASON_LENGTH) return reason.trim();
+  return `${chars.slice(0, MAX_REASON_LENGTH - 1).join("").trim()}…`;
 }
 
 function normalizeResult(parsed: unknown, includeMotion: boolean): SuggestResult | InvalidModelOutput {

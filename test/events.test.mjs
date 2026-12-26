@@ -163,6 +163,9 @@ test("suggest keeps a reason over 40 characters and marks one that hits the limi
     ["あ".repeat(99), "あ".repeat(99)],
     ["あ".repeat(100), "あ".repeat(99) + "…"],
     ["あ".repeat(150), "あ".repeat(99) + "…"],
+    ["あ".repeat(98) + "😀", "あ".repeat(98) + "😀"],
+    ["あ".repeat(98) + "😀の", "あ".repeat(98) + "😀…"],
+    [" " + "あ".repeat(99), "あ".repeat(98) + "…"],
   ]) {
     env.AI.run = async (_model, options) => {
       maxLength = options.response_format.json_schema.properties.reason.maxLength;
